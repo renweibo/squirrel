@@ -20,6 +20,9 @@ jobs:
       - name: Lint
         run: swiftlint
 
+      - name: Test input source installer
+        run: bash tests/run-input-source-tests.sh
+
       - name: Configure build environment
         run: |
           echo git_ref_name="$(git describe --always)" >> $GITHUB_ENV
