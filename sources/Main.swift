@@ -46,11 +46,11 @@ struct SquirrelApp {
           if args.count > 2 {
             let modes = args[2...].map { SquirrelInstaller.InputMode(rawValue: $0) }.compactMap { $0 }
             if !modes.isEmpty {
-              installer.enable(modes: modes)
+              if !installer.enable(modes: modes) { exit(EXIT_FAILURE) }
               return true
             }
           }
-          installer.enable()
+          if !installer.enable() { exit(EXIT_FAILURE) }
           return true
         case "--disable-input-source":
           if args.count > 2 {
@@ -64,9 +64,9 @@ struct SquirrelApp {
           return true
         case "--select-input-source":
           if args.count > 2, let mode = SquirrelInstaller.InputMode(rawValue: args[2]) {
-            installer.select(mode: mode)
+            if !installer.select(mode: mode) { exit(EXIT_FAILURE) }
           } else {
-            installer.select()
+            if !installer.select() { exit(EXIT_FAILURE) }
           }
           return true
         case "--build":

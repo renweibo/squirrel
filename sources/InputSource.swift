@@ -54,59 +54,71 @@ final class SquirrelInstaller {
     print("Registered input source from \(SquirrelApp.appDir)")
   }
 
-  func enable(modes: [InputMode] = []) {
+  @discardableResult
+  func enable(modes: [InputMode] = []) -> Bool {
     let enabledInputModes = enabledModes()
     if !enabledInputModes.isEmpty && modes.isEmpty {
       print("User already enabled Squirrel method(s): \(enabledInputModes.map { $0.rawValue })")
-      // Preserve manually enabled input modes.
-      return
+      // 保留用户手动启用的输入模式。
+      return true
     }
     let modesToEnable = modes.isEmpty ? [.primary] : modes
-    for (mode, inputSource) in getInputSource(modes: modesToEnable) where !enabledInputModes.contains(mode) {
+    let sources = getInputSource(modes: modesToEnable)
+    for mode in modesToEnable where !enabledInputModes.contains(mode) {
+      guard let inputSource = sources[mode] else {
+        print("Input source not found: \(mode.rawValue)")
+        return false
+      }
       let error = TISEnableInputSource(inputSource)
       print("Enable \(error == noErr ? "succeeds" : "fails") for input source: \(mode.rawValue)")
+      guard error == noErr else { return false }
     }
     // Enabling an input source may take a while to propagate to the user's enabled source
     // list (delays of up to a minute were observed on macOS 26). Poll until the sources
     // show up so that a subsequent --select-input-source run does not race the update.
-    waitForEnabled(modesToEnable)
+    return waitForEnabled(modesToEnable)
   }
 
-  private func waitForEnabled(_ modes: [InputMode], timeout: TimeInterval = 60) {
+  private func waitForEnabled(_ modes: [InputMode], timeout: TimeInterval = 60) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
       let enabled = Set(enabledModes())
       if modes.allSatisfy({ enabled.contains($0) }) {
-        return
+        return true
       }
       Thread.sleep(forTimeInterval: 0.5)
     }
     print("Timed out waiting for these input sources to be enabled: \(modes.map { $0.rawValue })")
+    return false
   }
 
-  func select(mode: InputMode? = nil) {
+  @discardableResult
+  func select(mode: InputMode? = nil) -> Bool {
     let modeToSelect = mode ?? .primary
-    var enabledInputModes = enabledModes()
+    let enabledInputModes = enabledModes()
     if !enabledInputModes.contains(modeToSelect) {
-      if mode != nil {
-        enable(modes: [modeToSelect])
-        enabledInputModes = enabledModes()
-      } else {
+      guard mode != nil else {
         print("Default method not enabled yet: \(modeToSelect.rawValue)")
-        return
+        // 仅启用其他模式时保留用户选择，与默认 enable 的行为一致。
+        return !enabledInputModes.isEmpty
       }
+      guard enable(modes: [modeToSelect]) else { return false }
     }
-    for (mode, inputSource) in getInputSource(modes: [modeToSelect]) {
-      if enabledInputModes.contains(mode),
-         let selectable = getBool(for: inputSource, key: kTISPropertyInputSourceIsSelectCapable),
-         let selected = getBool(for: inputSource, key: kTISPropertyInputSourceIsSelected),
-         selectable && !selected {
-        let error = TISSelectInputSource(inputSource)
-        print("Selection \(error == noErr ? "succeeds" : "fails") for input source: \(mode.rawValue)")
-      } else {
-        print("Failed to select \(mode.rawValue)")
-      }
+    guard let inputSource = getInputSource(modes: [modeToSelect])[modeToSelect] else {
+      print("Input source not found: \(modeToSelect.rawValue)")
+      return false
     }
+    // 重复选择已激活的输入源应当成功，无需再次调用系统 API。
+    if getBool(for: inputSource, key: kTISPropertyInputSourceIsSelected) == true {
+      return true
+    }
+    guard getBool(for: inputSource, key: kTISPropertyInputSourceIsSelectCapable) == true else {
+      print("Failed to select \(modeToSelect.rawValue)")
+      return false
+    }
+    let error = TISSelectInputSource(inputSource)
+    print("Selection \(error == noErr ? "succeeds" : "fails") for input source: \(modeToSelect.rawValue)")
+    return error == noErr
   }
 
   static func currentInputSourceID() -> String? {
